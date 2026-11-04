@@ -532,6 +532,90 @@ class TestSigningSessionsResource:
         with pytest.raises(ConflictError):
             sessions.link("ss_done")
 
+    def test_resend_invite_posts_no_body_and_leaves_the_key_to_the_client(self):
+        """No key here means the client mints one, shared by its automatic retries."""
+        http = mock_http()
+        http.request_with_idempotency.return_value = {
+            "sessionId": "ss_1",
+            "transactionId": "tx_1",
+            "to": "signer@example.com",
+            "resentAt": "2026-11-04T12:00:00.000Z",
+        }
+        sessions = SigningSessionsResource(http)
+
+        result = sessions.resend_invite("ss_1")
+
+        http.request_with_idempotency.assert_called_once_with(
+            "POST",
+            "/v1/signing-sessions/ss_1/resend-invite",
+            body=None,
+            idempotency_key=None,
+            timeout=None,
+        )
+        assert result.session_id == "ss_1"
+        assert result.transaction_id == "tx_1"
+        assert result.to == "signer@example.com"
+        assert result.resent_at == "2026-11-04T12:00:00.000Z"
+        assert result.whatsapp_invite_sent is None
+        assert result.telegram_invite_sent is None
+
+    def test_resend_invite_sends_channels_and_keeps_telegram_false(self):
+        http = mock_http()
+        http.request_with_idempotency.return_value = {
+            "sessionId": "ss_1",
+            "transactionId": "tx_1",
+            "whatsappInviteSent": True,
+            "telegramInviteSent": False,
+            "resentAt": "2026-11-04T12:00:00.000Z",
+        }
+        sessions = SigningSessionsResource(http)
+
+        result = sessions.resend_invite(
+            "ss_1",
+            deliver_via=["whatsapp", "telegram"],
+            idempotency_key="idem-1",
+            timeout=5000,
+        )
+
+        http.request_with_idempotency.assert_called_once_with(
+            "POST",
+            "/v1/signing-sessions/ss_1/resend-invite",
+            body={"deliverVia": ["whatsapp", "telegram"]},
+            idempotency_key="idem-1",
+            timeout=5000,
+        )
+        assert result.to is None
+        assert result.whatsapp_invite_sent is True
+        assert result.telegram_invite_sent is False
+
+    def test_resend_invite_lets_the_api_reject_an_empty_channel_list(self):
+        """Dropping it would silently resend on the default channels instead of the 400."""
+        http = mock_http()
+        http.request_with_idempotency.return_value = {
+            "sessionId": "ss_1",
+            "transactionId": "tx_1",
+            "resentAt": "2026-11-04T12:00:00.000Z",
+        }
+
+        SigningSessionsResource(http).resend_invite("ss_1", deliver_via=[])
+
+        assert http.request_with_idempotency.call_args.kwargs["body"] == {"deliverVia": []}
+
+    def test_resend_invite_propagates_conflict_inside_the_throttle(self):
+        http = mock_http()
+        http.request_with_idempotency.side_effect = ConflictError(
+            ProblemDetail(
+                type="about:blank",
+                title="Conflict",
+                status=409,
+                detail="Aguarde 42s antes de reenviar",
+            )
+        )
+        sessions = SigningSessionsResource(http)
+
+        with pytest.raises(ConflictError):
+            sessions.resend_invite("ss_1")
+
 
 class TestEnvelopesResource:
     def test_add_session_sends_idempotency_key(self):

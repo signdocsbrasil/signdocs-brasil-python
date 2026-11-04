@@ -508,6 +508,50 @@ class AdvanceSessionRequest:
 
 
 @dataclass
+class ResendSigningInviteRequest:
+    """Request to resend a session's invite, optionally on chosen channels."""
+
+    #: Channels for this resend. ``None``: the channels the signer was created
+    #: with, or e-mail for sessions with none recorded.
+    deliver_via: list[Literal["email", "whatsapp", "telegram"]] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {}
+        if self.deliver_via is not None:
+            d["deliverVia"] = self.deliver_via
+        return d
+
+
+@dataclass
+class ResendSigningInviteResponse:
+    """Result of resending a session's invite."""
+
+    session_id: str
+    transaction_id: str
+    #: When the invite was resent (ISO 8601 UTC).
+    resent_at: str
+    #: E-mail the invite was resent to. Set only when the resend included e-mail.
+    to: str | None = None
+    #: ``True`` when Meta accepted the WhatsApp message, which does not confirm
+    #: delivery. ``None`` otherwise.
+    whatsapp_invite_sent: bool | None = None
+    #: Result of the Telegram send, set whenever the resend included Telegram.
+    #: ``False`` means the invite did not arrive.
+    telegram_invite_sent: bool | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ResendSigningInviteResponse:
+        return cls(
+            session_id=data["sessionId"],
+            transaction_id=data["transactionId"],
+            resent_at=data["resentAt"],
+            to=data.get("to"),
+            whatsapp_invite_sent=data.get("whatsappInviteSent"),
+            telegram_invite_sent=data.get("telegramInviteSent"),
+        )
+
+
+@dataclass
 class ResendOtpRequest:
     """Request to resend the OTP challenge, optionally on a chosen channel."""
 

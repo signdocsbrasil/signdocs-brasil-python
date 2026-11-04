@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal
 
 from ..models.signing_session import (
@@ -14,6 +15,8 @@ from ..models.signing_session import (
     ListSigningSessionsResponse,
     MintSigningLinkResponse,
     ResendOtpRequest,
+    ResendSigningInviteRequest,
+    ResendSigningInviteResponse,
     SigningSession,
     SigningSessionBootstrap,
     SigningSessionStatus,
@@ -142,6 +145,59 @@ class SigningSessionsResource:
             timeout=timeout,
         )
         return MintSigningLinkResponse.from_dict(data)
+
+    def resend_invite(
+        self,
+        session_id: str,
+        *,
+        deliver_via: Sequence[Literal["email", "whatsapp", "telegram"]] | None = None,
+        idempotency_key: str | None = None,
+        timeout: int | None = None,
+    ) -> ResendSigningInviteResponse:
+        """Resend the invite of an ``ACTIVE`` session.
+
+        For example, when the original went to spam or was lost. The API issues a
+        new link and sends it to the signer; it is not returned here (use
+        ``link()`` for that). The previous link stays valid until the session
+        expires.
+
+        Limited to one resend per session every 60 seconds.
+
+        A key is generated when none is passed and reused across the client's
+        automatic retries, so a retry does not send a second message. Pass your own
+        to protect your retries too, and a new one per intended resend: repeating a
+        finished key within 24h returns the original answer and sends nothing.
+
+        Args:
+            session_id: The session ID. Must be ``ACTIVE``.
+            deliver_via: Channels for this resend. When omitted, the channels the
+                signer was created with, or e-mail for sessions with none recorded.
+            idempotency_key: Optional idempotency key.
+            timeout: Per-request timeout in milliseconds.
+
+        Returns:
+            ResendSigningInviteResponse.
+
+        Raises:
+            ConflictError: The session is not ``ACTIVE``, the last resend was under
+                60 seconds ago, or e-mail was requested and the session has no
+                signer e-mail.
+            RateLimitError: The tenant's message quota ran out for WhatsApp or
+                Telegram. Nothing was generated or sent.
+        """
+        body = (
+            ResendSigningInviteRequest(deliver_via=list(deliver_via)).to_dict()
+            if deliver_via is not None
+            else None
+        )
+        data = self._http.request_with_idempotency(
+            "POST",
+            f"/v1/signing-sessions/{session_id}/resend-invite",
+            body=body,
+            idempotency_key=idempotency_key,
+            timeout=timeout,
+        )
+        return ResendSigningInviteResponse.from_dict(data)
 
     def list(
         self,

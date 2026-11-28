@@ -21,6 +21,7 @@ from .envelope import (
 )
 from .evidence import (
     DetectedSignature,
+    DocumentValidation,
     EnvelopeVerificationDownloads,
     EnvelopeVerificationResponse,
     EnvelopeVerificationSigner,
@@ -28,6 +29,7 @@ from .evidence import (
     EvidenceDocument,
     EvidenceSigner,
     EvidenceStep,
+    SignatureValidation,
     VerificationDownloadItem,
     VerificationDownloads,
     VerificationDownloadsResponse,
@@ -182,6 +184,8 @@ __all__ = [
     "VerifyDocumentRequest",
     "DetectedSignature",
     "VerifyDocumentResponse",
+    "SignatureValidation",
+    "DocumentValidation",
     # User
     "EnrollUserRequest",
     "EnrollUserResponse",

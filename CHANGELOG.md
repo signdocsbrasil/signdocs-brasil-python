@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- ICP-Brasil signature validation on `verification.verify_document()`. `VerifyDocumentRequest`
+  gains optional `validate: bool | None = None` and `check_revocation: bool | None = None`
+  (sent as `validate` / `checkRevocation` only when set; `check_revocation` is only accepted
+  with `validate=True`). `validate=True` is contracted separately (403 otherwise) and consumes
+  the `signatureValidations` quota instead of `verification`.
+- `SignatureValidation` (`status`, `reasons`, `integrity`, `certificate_chain`,
+  `certificate_valid_at_signing_time`, `revocation`, `signing_time`, `covers_whole_document`,
+  `has_timestamp`, `revoked_at`) as `DetectedSignature.validation`, and `DocumentValidation`
+  (`status`, `reasons`, `valid_signatures`, `invalid_signatures`, `indeterminate_signatures`,
+  `modified_after_last_signature`, `revocation_checked`) as `VerifyDocumentResponse.validation`.
+  Both are `None` unless `validate=True`; enum-like fields are plain strings. A certificate
+  that expired after signing still yields `VALID`; an unreachable CRL yields `INDETERMINATE`.
+
 ## [2.3.0] - 2026-11-04
 
 ### Added

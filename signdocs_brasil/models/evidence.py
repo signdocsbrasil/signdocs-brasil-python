@@ -97,16 +97,127 @@ class VerifyDocumentRequest:
     Attributes:
         content: Base64-encoded PDF bytes (required).
         filename: Optional original filename, used only for diagnostics.
+        validate: When ``True``, each signature is validated (integrity,
+            chain to an ICP-Brasil root, certificate validity at signing time,
+            CRL revocation). Contracted separately: tenants without it get
+            403. Consumes the ``signatureValidations`` quota instead of
+            ``verification``. Omitted from the request when ``None``.
+        check_revocation: Whether to check CRL revocation (server default
+            ``True``). Only allowed together with ``validate=True``; the
+            server returns 400 otherwise. Omitted from the request when
+            ``None``.
     """
 
     content: str
     filename: str | None = None
+    validate: bool | None = None
+    check_revocation: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {"content": self.content}
         if self.filename is not None:
             result["filename"] = self.filename
+        if self.validate is not None:
+            result["validate"] = self.validate
+        if self.check_revocation is not None:
+            result["checkRevocation"] = self.check_revocation
         return result
+
+
+@dataclass
+class SignatureValidation:
+    """ICP-Brasil validation result for one signature.
+
+    Present only when the request set ``validate=True``. Enum-like fields are
+    plain strings so that new server values never break deserialization.
+
+    Attributes:
+        status: ``"VALID"``, ``"INVALID"`` or ``"INDETERMINATE"``.
+        reasons: Open set of reason codes (e.g. ``"DIGEST_MISMATCH"``,
+            ``"NOT_ICP_BRASIL"``, ``"CERTIFICATE_REVOKED"``,
+            ``"REVOCATION_UNKNOWN"``).
+        integrity: ``"VALID"``, ``"INVALID"`` or ``"UNKNOWN"``.
+        certificate_chain: ``"ICP_BRASIL"``, ``"NOT_ICP_BRASIL"``,
+            ``"INCOMPLETE"`` or ``"UNKNOWN"``.
+        certificate_valid_at_signing_time: Whether the signer certificate was
+            valid at the claimed signing time, or ``None`` if unknown.
+        revocation: ``"GOOD"``, ``"REVOKED"``, ``"UNKNOWN"`` or
+            ``"NOT_CHECKED"``.
+        signing_time: ISO 8601 signing time claimed by the signer (not a
+            timestamp), or ``None``.
+        covers_whole_document: Whether the signature covers the whole file.
+        has_timestamp: Whether an RFC 3161 timestamp token is present (the
+            token itself is not validated).
+        revoked_at: ISO 8601 revocation time, only when ``revocation`` is
+            ``"REVOKED"``.
+    """
+
+    status: str
+    reasons: list[str]
+    integrity: str
+    certificate_chain: str
+    certificate_valid_at_signing_time: bool | None
+    revocation: str
+    signing_time: str | None
+    covers_whole_document: bool
+    has_timestamp: bool
+    revoked_at: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> SignatureValidation:
+        valid_at = data.get("certificateValidAtSigningTime")
+        return cls(
+            status=data["status"],
+            reasons=list(data.get("reasons") or []),
+            integrity=data["integrity"],
+            certificate_chain=data["certificateChain"],
+            certificate_valid_at_signing_time=None if valid_at is None else bool(valid_at),
+            revocation=data["revocation"],
+            signing_time=data.get("signingTime"),
+            covers_whole_document=bool(data["coversWholeDocument"]),
+            has_timestamp=bool(data["hasTimestamp"]),
+            revoked_at=data.get("revokedAt"),
+        )
+
+
+@dataclass
+class DocumentValidation:
+    """Document-level ICP-Brasil validation summary.
+
+    Present only when the request set ``validate=True``.
+
+    Attributes:
+        status: ``"VALID"``, ``"INVALID"`` or ``"INDETERMINATE"``.
+        reasons: Open set of reason codes (e.g. ``"NO_SIGNATURES"``,
+            ``"MODIFIED_AFTER_LAST_SIGNATURE"``).
+        valid_signatures: Number of signatures with status ``VALID``.
+        invalid_signatures: Number of signatures with status ``INVALID``.
+        indeterminate_signatures: Number of signatures with status
+            ``INDETERMINATE``.
+        modified_after_last_signature: Whether bytes were appended after the
+            last signature.
+        revocation_checked: Whether CRL revocation was checked.
+    """
+
+    status: str
+    reasons: list[str]
+    valid_signatures: int
+    invalid_signatures: int
+    indeterminate_signatures: int
+    modified_after_last_signature: bool
+    revocation_checked: bool
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> DocumentValidation:
+        return cls(
+            status=data["status"],
+            reasons=list(data.get("reasons") or []),
+            valid_signatures=int(data["validSignatures"]),
+            invalid_signatures=int(data["invalidSignatures"]),
+            indeterminate_signatures=int(data["indeterminateSignatures"]),
+            modified_after_last_signature=bool(data["modifiedAfterLastSignature"]),
+            revocation_checked=bool(data["revocationChecked"]),
+        )
 
 
 @dataclass
@@ -121,6 +232,8 @@ class DetectedSignature:
         sub_filter: PDF signature ``/SubFilter`` value, when available
             (e.g. ``"adbe.pkcs7.detached"``).
         filter: PDF signature ``/Filter`` value, when available.
+        validation: ICP-Brasil validation result, present only when the
+            request set ``validate=True``.
     """
 
     method: str
@@ -128,26 +241,35 @@ class DetectedSignature:
     confidence: float
     sub_filter: str | None = None
     filter: str | None = None
+    validation: SignatureValidation | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> DetectedSignature:
+        validation = data.get("validation")
         return cls(
             method=data["method"],
             type=data["type"],
             confidence=float(data["confidence"]),
             sub_filter=data.get("subFilter"),
             filter=data.get("filter"),
+            validation=SignatureValidation.from_dict(validation) if validation else None,
         )
 
 
 @dataclass
 class VerifyDocumentResponse:
-    """Response from verifying whether a PDF is already signed."""
+    """Response from verifying whether a PDF is already signed.
+
+    ``validation`` is the document-level ICP-Brasil summary, present only when
+    the request set ``validate=True``. The response never contains signer
+    identity.
+    """
 
     signed: bool
     signature_count: int
     signatures: list[DetectedSignature]
     checked_at: str
+    validation: DocumentValidation | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> VerifyDocumentResponse:
@@ -158,6 +280,11 @@ class VerifyDocumentResponse:
                 DetectedSignature.from_dict(s) for s in data.get("signatures", [])
             ],
             checked_at=data["checkedAt"],
+            validation=(
+                DocumentValidation.from_dict(data["validation"])
+                if data.get("validation")
+                else None
+            ),
         )
 
 

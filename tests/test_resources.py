@@ -12,6 +12,11 @@ from signdocs_brasil.errors import (
     ProblemDetail,
     UnprocessableEntityError,
 )
+from signdocs_brasil.models import (
+    DocumentValidation,
+    SignatureValidation,
+    VerifyDocumentRequest,
+)
 from signdocs_brasil.resources.document_groups import DocumentGroupsResource
 from signdocs_brasil.resources.documents import DocumentsResource
 from signdocs_brasil.resources.envelopes import EnvelopesResource
@@ -840,6 +845,114 @@ class TestVerificationResource:
         assert result.signatures[0].filter == "Adobe.PPKLite"
         assert result.signatures[0].confidence == 1.0
         assert result.checked_at == "2026-06-25T00:00:00.000Z"
+        # Old response shape (no validate requested): new fields stay None.
+        assert result.signatures[0].validation is None
+        assert result.validation is None
+
+    def test_verify_document_request_omits_validation_flags_when_unset(self):
+        req = VerifyDocumentRequest(content="base64pdf")
+        assert req.to_dict() == {"content": "base64pdf"}
+
+        req = VerifyDocumentRequest(content="base64pdf", validate=True)
+        assert req.to_dict() == {"content": "base64pdf", "validate": True}
+
+        req = VerifyDocumentRequest(
+            content="base64pdf", filename="c.pdf", validate=True, check_revocation=False,
+        )
+        assert req.to_dict() == {
+            "content": "base64pdf",
+            "filename": "c.pdf",
+            "validate": True,
+            "checkRevocation": False,
+        }
+
+    def test_verify_document_with_validation_sends_flags_and_parses_validation(self):
+        http = mock_http()
+        http.request_with_idempotency.return_value = {
+            "signed": True,
+            "signatureCount": 1,
+            "signatures": [
+                {
+                    "method": "pkcs7_signature",
+                    "type": "pkcs7",
+                    "subFilter": "adbe.pkcs7.detached",
+                    "confidence": 1,
+                    "validation": {
+                        "status": "VALID",
+                        "reasons": [],
+                        "integrity": "VALID",
+                        "certificateChain": "ICP_BRASIL",
+                        "certificateValidAtSigningTime": True,
+                        "revocation": "GOOD",
+                        "signingTime": "2026-10-05T20:20:19.000Z",
+                        "coversWholeDocument": False,
+                        "hasTimestamp": True,
+                    },
+                },
+            ],
+            "validation": {
+                "status": "VALID",
+                "reasons": [],
+                "validSignatures": 1,
+                "invalidSignatures": 0,
+                "indeterminateSignatures": 0,
+                "modifiedAfterLastSignature": False,
+                "revocationChecked": True,
+            },
+            "checkedAt": "2026-11-27T22:10:00.000Z",
+        }
+        verification = VerificationResource(http)
+
+        result = verification.verify_document(
+            VerifyDocumentRequest(content="base64pdf", validate=True, check_revocation=True),
+        )
+
+        http.request_with_idempotency.assert_called_once_with(
+            "POST", "/v1/verify/document",
+            body={"content": "base64pdf", "validate": True, "checkRevocation": True},
+            idempotency_key=None, timeout=None,
+        )
+        sv = result.signatures[0].validation
+        assert isinstance(sv, SignatureValidation)
+        assert sv.status == "VALID"
+        assert sv.reasons == []
+        assert sv.integrity == "VALID"
+        assert sv.certificate_chain == "ICP_BRASIL"
+        assert sv.certificate_valid_at_signing_time is True
+        assert sv.revocation == "GOOD"
+        assert sv.revoked_at is None
+        assert sv.signing_time == "2026-10-05T20:20:19.000Z"
+        assert sv.covers_whole_document is False
+        assert sv.has_timestamp is True
+        dv = result.validation
+        assert isinstance(dv, DocumentValidation)
+        assert dv.status == "VALID"
+        assert dv.reasons == []
+        assert dv.valid_signatures == 1
+        assert dv.invalid_signatures == 0
+        assert dv.indeterminate_signatures == 0
+        assert dv.modified_after_last_signature is False
+        assert dv.revocation_checked is True
+        assert result.checked_at == "2026-11-27T22:10:00.000Z"
+
+    def test_signature_validation_tolerates_unknown_values_and_nulls(self):
+        sv = SignatureValidation.from_dict({
+            "status": "SOMETHING_NEW",
+            "reasons": ["CERTIFICATE_REVOKED", "FUTURE_REASON"],
+            "integrity": "VALID",
+            "certificateChain": "ICP_BRASIL",
+            "certificateValidAtSigningTime": None,
+            "revocation": "REVOKED",
+            "revokedAt": "2026-01-01T00:00:00.000Z",
+            "signingTime": None,
+            "coversWholeDocument": True,
+            "hasTimestamp": False,
+        })
+        assert sv.status == "SOMETHING_NEW"
+        assert sv.reasons == ["CERTIFICATE_REVOKED", "FUTURE_REASON"]
+        assert sv.certificate_valid_at_signing_time is None
+        assert sv.signing_time is None
+        assert sv.revoked_at == "2026-01-01T00:00:00.000Z"
 
 
 class TestUsersResource:

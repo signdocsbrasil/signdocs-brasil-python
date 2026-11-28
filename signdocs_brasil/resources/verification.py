@@ -116,9 +116,19 @@ class VerificationResource:
         **production credentials** (the SDK calls it regardless, but the
         API rejects non-production tenants).
 
+        Set ``request.validate = True`` to also validate each signature
+        against ICP-Brasil (integrity, chain, certificate validity at signing
+        time, CRL revocation; ``check_revocation=False`` skips the CRL).
+        Validation is contracted separately: tenants without it get 403, and
+        it consumes the ``signatureValidations`` quota instead of
+        ``verification``. A certificate that expired *after* signing still
+        yields ``VALID``; only proven revocation, tampering or a non-ICP chain
+        yield ``INVALID``; an unreachable CRL yields ``INDETERMINATE``. The
+        response never contains signer identity.
+
         Args:
             request: The document to verify (base64-encoded PDF + optional
-                filename).
+                filename, ``validate`` and ``check_revocation``).
             idempotency_key: Optional idempotency key; generated when omitted.
                 The endpoint is metered and its answer is a pure function of
                 the PDF, so an unkeyed retry pays the verification quota twice
@@ -127,7 +137,8 @@ class VerificationResource:
 
         Returns:
             VerifyDocumentResponse describing whether the PDF is signed and
-            the signatures detected.
+            the signatures detected, plus ``validation`` objects when
+            ``validate=True``.
         """
         data = self._http.request_with_idempotency(
             "POST",

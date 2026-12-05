@@ -21,6 +21,12 @@ class CreateEnvelopeRequest:
     locale: str | None = None
     expires_in_minutes: int | None = None
     owner: Owner | None = None
+    #: Signer confidentiality: when ``True``, no signer sees the identity,
+    #: count or position of the others; the creator still sees everything.
+    #: Needs the tenant enabled by SignDocs (otherwise ``True`` returns 403
+    #: ``SIGNER_CONFIDENTIALITY_NOT_ENABLED``). On an enabled tenant, ``None``
+    #: (field omitted) means ``True``: pass ``False`` to turn it off.
+    signer_confidentiality: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -44,6 +50,8 @@ class CreateEnvelopeRequest:
             owner_dict = self.owner.to_dict()
             if owner_dict:
                 d["owner"] = owner_dict
+        if self.signer_confidentiality is not None:
+            d["signerConfidentiality"] = self.signer_confidentiality
         return d
 
 
@@ -57,6 +65,8 @@ class Envelope:
     document_hash: str
     created_at: str
     expires_at: str
+    #: Effective signer-confidentiality value, resolved with the tenant default.
+    signer_confidentiality: bool | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Envelope:
@@ -68,6 +78,7 @@ class Envelope:
             document_hash=data["documentHash"],
             created_at=data["createdAt"],
             expires_at=data["expiresAt"],
+            signer_confidentiality=data.get("signerConfidentiality"),
         )
 
 
@@ -204,6 +215,9 @@ class EnvelopeDetail:
     updated_at: str
     expires_at: str
     combined_signed_pdf_url: str | None = None
+    #: Whether the envelope uses signer confidentiality. Does not affect this
+    #: response: the creator always sees every signer.
+    signer_confidentiality: bool | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EnvelopeDetail:
@@ -220,6 +234,7 @@ class EnvelopeDetail:
             updated_at=data["updatedAt"],
             expires_at=data["expiresAt"],
             combined_signed_pdf_url=data.get("combinedSignedPdfUrl"),
+            signer_confidentiality=data.get("signerConfidentiality"),
         )
 
 

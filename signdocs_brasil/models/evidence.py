@@ -402,12 +402,16 @@ class VerificationDownloadsResponse:
 
     evidence_id: str
     downloads: VerificationDownloads
+    #: ``True`` when the evidence belongs to a signer-confidential envelope;
+    #: ``downloads.final_pdf`` is then always ``None``.
+    signer_confidentiality: bool | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> VerificationDownloadsResponse:
         return cls(
             evidence_id=data["evidenceId"],
             downloads=VerificationDownloads.from_dict(data["downloads"]),
+            signer_confidentiality=data.get("signerConfidentiality"),
         )
 
 
@@ -459,15 +463,25 @@ class EnvelopeVerificationDownloads:
         )
 
 
+def _optional_int(value: Any) -> int | None:
+    return int(value) if value is not None else None
+
+
 @dataclass
 class EnvelopeVerificationResponse:
-    """Public verification response for a multi-signer envelope."""
+    """Public verification response for a multi-signer envelope.
+
+    When ``signer_confidentiality`` is ``True`` the API omits the signer
+    count, completed count, signers and downloads: ``total_signers`` and
+    ``completed_sessions`` are then ``None``, ``signers`` is empty and
+    ``downloads`` is ``None``.
+    """
 
     envelope_id: str
     status: str
     signing_mode: str
-    total_signers: int
-    completed_sessions: int
+    total_signers: int | None
+    completed_sessions: int | None
     document_hash: str
     signers: list[EnvelopeVerificationSigner]
     created_at: str
@@ -475,6 +489,7 @@ class EnvelopeVerificationResponse:
     tenant_cnpj: str | None = None
     downloads: EnvelopeVerificationDownloads | None = None
     completed_at: str | None = None
+    signer_confidentiality: bool | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> EnvelopeVerificationResponse:
@@ -482,8 +497,8 @@ class EnvelopeVerificationResponse:
             envelope_id=data["envelopeId"],
             status=data["status"],
             signing_mode=data["signingMode"],
-            total_signers=int(data["totalSigners"]),
-            completed_sessions=int(data["completedSessions"]),
+            total_signers=_optional_int(data.get("totalSigners")),
+            completed_sessions=_optional_int(data.get("completedSessions")),
             document_hash=data["documentHash"],
             signers=[EnvelopeVerificationSigner.from_dict(s) for s in data.get("signers", [])],
             created_at=data["createdAt"],
@@ -495,4 +510,5 @@ class EnvelopeVerificationResponse:
                 else None
             ),
             completed_at=data.get("completedAt"),
+            signer_confidentiality=data.get("signerConfidentiality"),
         )

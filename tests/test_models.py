@@ -609,3 +609,52 @@ class TestSignatureTimestamp:
 
         assert err.code == "TIMESTAMP_UNAVAILABLE"
         assert pd.retryable is True
+
+
+def test_create_envelope_request_signer_confidentiality():
+    from signdocs_brasil.models.envelope import CreateEnvelopeRequest
+
+    common = {"signing_mode": "PARALLEL", "total_signers": 2, "document_content": "JVBERi0="}
+    omitted = CreateEnvelopeRequest(**common)
+    assert "signerConfidentiality" not in omitted.to_dict()
+    # False must be sent: on an enabled tenant, omitting the field means True.
+    off = CreateEnvelopeRequest(**common, signer_confidentiality=False)
+    assert off.to_dict()["signerConfidentiality"] is False
+
+
+def test_envelope_responses_parse_signer_confidentiality():
+    from signdocs_brasil.models.envelope import Envelope, EnvelopeDetail
+    from signdocs_brasil.models.evidence import VerificationDownloadsResponse
+
+    base = {
+        "envelopeId": "e", "status": "ACTIVE", "signingMode": "PARALLEL", "totalSigners": 2,
+        "documentHash": "h", "createdAt": "c", "expiresAt": "x",
+    }
+    confidential = Envelope.from_dict({**base, "signerConfidentiality": True})
+    assert confidential.signer_confidentiality is True
+    assert Envelope.from_dict(base).signer_confidentiality is None
+    detail = EnvelopeDetail.from_dict({
+        **base, "addedSessions": 0, "completedSessions": 0, "updatedAt": "u",
+        "signerConfidentiality": False,
+    })
+    assert detail.signer_confidentiality is False
+    downloads = VerificationDownloadsResponse.from_dict({
+        "evidenceId": "v",
+        "downloads": {"originalDocument": None, "evidencePack": None, "finalPdf": None},
+        "signerConfidentiality": True,
+    })
+    assert downloads.signer_confidentiality is True
+
+
+def test_confidential_envelope_verification_without_signers_or_counts():
+    # The API omits totalSigners, completedSessions, signers and downloads
+    # for a confidential envelope; parsing used to raise KeyError.
+    from signdocs_brasil.models.evidence import EnvelopeVerificationResponse
+
+    r = EnvelopeVerificationResponse.from_dict({
+        "envelopeId": "e", "status": "COMPLETED", "signingMode": "SEQUENTIAL",
+        "signerConfidentiality": True, "documentHash": "h", "createdAt": "c",
+    })
+    assert r.signer_confidentiality is True
+    assert r.total_signers is None and r.completed_sessions is None
+    assert r.signers == [] and r.downloads is None

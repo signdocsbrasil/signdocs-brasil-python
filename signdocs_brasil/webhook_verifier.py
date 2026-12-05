@@ -28,8 +28,8 @@ def verify_webhook_signature(
 
     Args:
         body: The raw request body string.
-        signature_header: The ``X-Signature`` header value (hex digest).
-        timestamp_header: The ``X-Timestamp`` header value (Unix epoch seconds).
+        signature_header: The ``X-SignDocs-Signature`` header value (hex digest).
+        timestamp_header: The ``X-SignDocs-Timestamp`` header value (Unix epoch seconds).
         secret: The webhook secret (returned when the webhook was registered).
         tolerance_seconds: Maximum allowed age of the timestamp in seconds.
             Defaults to 300 (5 minutes).
